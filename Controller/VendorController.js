@@ -2,6 +2,8 @@ const jwt = require('jsonwebtoken');
 const Vendor = require('../Models/VendorModel');
 const Product = require('../Models/ProductModel');
 const Category = require('../Models/CategoryModel');
+const Order = require('../Models/OrderModel');
+const User = require('../Models/UserModel');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'zamato-secret-key';
 
@@ -116,4 +118,49 @@ async function GetPublicRestaurants(req, res) {
   }
 }
 
-module.exports = { RegisterVendor, LoginVendor, GetVendorProfile, GetPublicRestaurants };
+async function GetVendorCustomers(req, res) {
+  try {
+    const orders = await Order.findAll({
+      where: { vendorId: req.vendor.id },
+      include: [{ model: User, as: 'user' }],
+      order: [['createdAt', 'DESC']],
+    });
+
+    const customerMap = new Map();
+
+    orders.forEach((order) => {
+      const user = order.user;
+      const customerKey = user?.id || order.userId || `guest-${order.id}`;
+      const existing = customerMap.get(customerKey) || {
+        id: customerKey,
+        name: user?.name || `Customer ${customerKey}`,
+        phone: user?.mobile || 'N/A',
+        email: user?.email || `${user?.mobile || 'customer'}@example.com`,
+        city: user?.city || 'N/A',
+        totalOrders: 0,
+        totalSpent: 0,
+        lastOrder: null,
+      };
+
+      existing.totalOrders += 1;
+      existing.totalSpent += Number(order.total || 0);
+
+      if (!existing.lastOrder || new Date(order.createdAt) > new Date(existing.lastOrder)) {
+        existing.lastOrder = order.createdAt;
+      }
+
+      customerMap.set(customerKey, existing);
+    });
+
+    const customers = [...customerMap.values()].map((customer) => ({
+      ...customer,
+      totalSpent: Number(customer.totalSpent.toFixed(2)),
+    }));
+
+    res.json(customers);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+}
+
+module.exports = { RegisterVendor, LoginVendor, GetVendorProfile, GetPublicRestaurants, GetVendorCustomers };
